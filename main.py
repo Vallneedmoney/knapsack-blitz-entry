@@ -49,8 +49,43 @@ def solve_case(items, W):
     if len(usable) <= 30:
         return _meet_in_middle(usable, W)
     if W <= total_v:
-        return _dp_capacity(usable, W)
-    return _dp_value(usable, W, total_v)
+        if W <= 200000:
+            return _dp_capacity(usable, W)
+    elif total_v <= 200000:
+        return _dp_value(usable, W, total_v)
+    # Unreachable on inputs that meet the brief's bounds (then one DP
+    # dimension is at most 2,000,000 / n <= 65,000). Exact fallback for
+    # out-of-spec inputs: the Pareto frontier never allocates by W or by
+    # total value, only by the number of unbeaten (weight, value) pairs.
+    return _frontier(usable, W)
+
+
+def _frontier(items, W):
+    """Pareto-frontier DP: pairs no other pair beats on both coordinates.
+
+    frontier holds (weight, value) pairs, weights strictly increasing,
+    values strictly increasing. Merging the shifted copy back in and
+    pruning keeps it so. Exact, and its size is bounded by the number of
+    distinct subset weights, never by W or by the total value.
+    """
+    frontier = [(0, 0)]
+    for wi, vi in items:
+        cand = [(w + wi, v + vi) for w, v in frontier if w + wi <= W]
+        if not cand:
+            continue
+        merged = frontier + cand
+        merged.sort()
+        out = []
+        best = -1
+        for w, v in merged:
+            if v > best:
+                if out and out[-1][0] == w:
+                    out[-1] = (w, v)
+                else:
+                    out.append((w, v))
+                best = v
+        frontier = out
+    return frontier[-1][1]
 
 
 def _dp_capacity(items, W):
@@ -73,15 +108,38 @@ def _dp_value(items, W, total_v):
     return 0
 
 
+def _enumerate(items, W):
+    """All subset (weight, value) pairs of items, pruned to the Pareto
+    frontier whenever the list grows past 8192 pairs."""
+    cur = [(0, 0)]
+    for wi, vi in items:
+        cur += [(w + wi, v + vi) for w, v in cur if w + wi <= W]
+        if len(cur) > 8192:
+            cur.sort()
+            out = []
+            best = -1
+            for w, v in cur:
+                if v > best:
+                    if out and out[-1][0] == w:
+                        out[-1] = (w, v)
+                    else:
+                        out.append((w, v))
+                    best = v
+            cur = out
+    return cur
+
+
 def _meet_in_middle(items, W):
-    """Exact meet in the middle. Each half enumerated by doubling."""
+    """Exact meet in the middle. Each half enumerated by doubling.
+
+    A half is pruned to its Pareto frontier whenever it grows past 8192
+    pairs: for any subset the frontier holds a pair at most as heavy and
+    at least as valuable, so the optimum over the pruned halves is the
+    true optimum, and the halves stay small on dense random weights.
+    """
     half = len(items) // 2
-    left = [(0, 0)]
-    for wi, vi in items[:half]:
-        left += [(w + wi, v + vi) for w, v in left if w + wi <= W]
-    right = [(0, 0)]
-    for wi, vi in items[half:]:
-        right += [(w + wi, v + vi) for w, v in right if w + wi <= W]
+    left = _enumerate(items[:half], W)
+    right = _enumerate(items[half:], W)
     right.sort()
     # Keep, per weight, the best value so far: strictly increasing values.
     rw = []
